@@ -1,0 +1,227 @@
+from flask import Flask, render_template, request, jsonify
+from serp_service import search_google
+
+app = Flask(__name__)
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/search", methods=["POST"])
+def search():
+    keyword = request.json.get("keyword")
+
+    results = search_google(keyword)
+
+    return jsonify({
+        "keyword": keyword,
+        "results": results
+    })
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
+import os
+import requests
+
+SERP_API_KEY = os.getenv("SERPAPI_API_KEY")
+
+
+def search_google(keyword: str):
+
+    response = requests.get(
+        "https://serpapi.com/search",
+        params={
+            "engine": "google",
+            "q": keyword,
+            "api_key": SERP_API_KEY,
+            "num": 10
+        },
+        timeout=30
+    )
+
+    response.raise_for_status()
+
+    data = response.json()
+
+    organic = data.get("organic_results", [])
+
+    results = []
+
+    for pos, item in enumerate(organic, start=1):
+        results.append({
+            "position": pos,
+            "title": item.get("title"),
+            "url": item.get("link"),
+            "snippet": item.get("snippet")
+        })
+
+    return results
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Google SERP Export</title>
+
+<style>
+body{
+    font-family: Arial;
+    max-width:900px;
+    margin:auto;
+    padding:40px;
+}
+input{
+    width:500px;
+    padding:10px;
+}
+button{
+    padding:10px;
+}
+pre{
+    background:#f4f4f4;
+    padding:15px;
+}
+</style>
+</head>
+<body>
+
+<h1>Google SERP Export</h1>
+
+<input id="keyword" placeholder="Klíčové slovní spojení">
+
+<button onclick="searchKeyword()">
+Vyhledat
+</button>
+
+<button onclick="downloadJson()">
+Stáhnout JSON
+</button>
+
+<pre id="output"></pre>
+
+<script>
+
+let currentData = null;
+
+async function searchKeyword(){
+
+    const keyword =
+        document.getElementById("keyword").value;
+
+    const response = await fetch("/search",{
+        method:"POST",
+        headers:{
+            "Content-Type":"application/json"
+        },
+        body:JSON.stringify({
+            keyword
+        })
+    });
+
+    currentData = await response.json();
+
+    document.getElementById("output")
+        .textContent =
+        JSON.stringify(currentData,null,2);
+}
+
+function downloadJson(){
+
+    if(!currentData){
+        return;
+    }
+
+    const blob = new Blob(
+        [JSON.stringify(currentData,null,2)],
+        {type:"application/json"}
+    );
+
+    const url =
+        URL.createObjectURL(blob);
+
+    const a =
+        document.createElement("a");
+
+    a.href = url;
+    a.download = "google-results.json";
+
+    a.click();
+}
+
+</script>
+
+</body>
+</html>
+from serp_service import search_google
+from unittest.mock import patch
+
+
+@patch("serp_service.requests.get")
+def test_output_structure(mock_get):
+
+    mock_get.return_value.json.return_value = {
+        "organic_results":[
+            {
+                "title":"Result 1",
+                "link":"https://example.com",
+                "snippet":"Example snippet"
+            }
+        ]
+    }
+
+    mock_get.return_value.raise_for_status.return_value = None
+
+    results = search_google("test")
+
+    assert len(results) == 1
+
+    assert results[0]["position"] == 1
+
+    assert results[0]["title"] == "Result 1"
+
+    assert results[0]["url"] == "https://example.com"
+Flask==3.1.0
+requests==2.32.3
+pytest==8.3.5
+gunicorn==23.0.0
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+
+RUN pip install -r requirements.txt
+
+COPY . .
+
+CMD gunicorn app:app \
+    --bind 0.0.0.0:$PORT
+version: "3.9"
+
+services:
+
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      SERPAPI_API_KEY: ${SERPAPI_API_KEY}
+
+  tests:
+    build: .
+    command: pytest -v
+services:
+  - type: web
+    name: google-serp-export
+    env: docker
+    plan: free
+    envVars:
+      - key: SERPAPI_API_KEY
+        sync: false
+export SERPAPI_API_KEY=YOUR_KEY
+
+docker compose up --build
+http://localhost:5000
+docker compose run tests
